@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Remote Desktop Client</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a1a2e;
+            color: #eee;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+        #toolbar {
+            position: fixed; top: 0; left: 0; right: 0; height: 40px;
+            background: #16213e;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0 15px; z-index: 100;
+            border-bottom: 1px solid #0f3460;
+        }
+        .toolbar-left { display: flex; align-items: center; gap: 10px; }
+        .toolbar-right { display: flex; align-items: center; gap: 12px; }
+        #host-ip {
+            font-size: 13px; color: #4ecca3; font-weight: bold;
+            font-family: monospace; cursor: pointer; user-select: none;
+            padding: 4px 10px; border-radius: 4px; transition: background 0.2s;
+        }
+        #host-ip:hover { background: rgba(78, 204, 163, 0.15); }
+        #host-ip span.icon { color: #888; font-weight: normal; margin-right: 4px; }
+        #toolbar button {
+            background: #0f3460; border: none; color: #eee;
+            padding: 7px 14px; border-radius: 4px; cursor: pointer; transition: background 0.2s;
+            font-size: 12px;
+        }
+        #toolbar button:hover { background: #e94560; }
+        
+        #status { font-size: 12px; }
+        #status.connected { color: #4ecca3; }
+        #status.disconnected { color: #e94560; }
+        #status.connecting { color: #f39c12; }
+        #fps-display { font-size: 12px; color: #4ecca3; font-family: monospace; }
+        #latency-display { font-size: 12px; color: #f39c12; font-family: monospace; }
+        #idle-display { font-size: 12px; color: #e94560; font-family: monospace; }
+        .divider { width: 1px; height: 20px; background: #0f3460; }
+
+        /* 弹窗遮罩 */
+        .modal-overlay {
+            position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+            background: rgba(0,0,0,0.6); z-index: 500;
+            display: none; justify-content: center; align-items: center;
+        }
+        .modal-overlay.show { display: flex; }
+
+        /* 登录弹窗 */
+        .modal-box {
+            background: #16213e; border: 1px solid #0f3460; border-radius: 8px;
+            padding: 28px 32px; min-width: 320px; max-width: 400px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+        }
+        .modal-box h3 { color: #4ecca3; margin-bottom: 20px; font-size: 16px; }
+        .modal-box label { display: block; font-size: 12px; color: #999; margin-bottom: 4px; }
+        .modal-box input {
+            width: 100%; padding: 10px; margin-bottom: 14px;
+            border: 1px solid #0f3460; background: #1a1a2e; color: #eee;
+            border-radius: 4px; font-size: 14px; outline: none;
+        }
+        .modal-box input:focus { border-color: #4ecca3; }
+        .modal-buttons { display: flex; gap: 10px; margin-top: 6px; }
+        .modal-buttons button { flex: 1; padding: 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 13px; }
+        .btn-primary { background: #4ecca3; color: #1a1a2e; font-weight: bold; }
+        .btn-primary:hover { background: #3db88f; }
+        .btn-secondary { background: #0f3460; color: #eee; }
+        .btn-secondary:hover { background: #1a4a80; }
+        .modal-error { color: #e94560; font-size: 12px; margin-top: 8px; display: none; }
+
+        /* 文件列表弹窗 */
+        .modal-box.wide { min-width: 500px; max-width: 700px; max-height: 70vh; display: flex; flex-direction: column; }
+        .file-list-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+        .file-path { font-size: 12px; color: #888; font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 350px; }
+        .file-list {
+            flex: 1; overflow-y: auto; max-height: 400px;
+            border: 1px solid #0f3460; border-radius: 4px;
+        }
+        .file-item {
+            display: flex; align-items: center; padding: 8px 12px;
+            border-bottom: 1px solid #0f3460; cursor: pointer; font-size: 13px;
+            transition: background 0.15s;
+        }
+        .file-item:hover { background: rgba(78, 204, 163, 0.08); }
+        .file-item.selected { background: rgba(78, 204, 163, 0.2); }
+        .file-item:last-child { border-bottom: none; }
+        .file-item .file-icon { width: 20px; margin-right: 10px; text-align: center; }
+        .file-item .file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .file-item .file-size { color: #888; font-size: 11px; margin-left: 10px; min-width: 60px; text-align: right; }
+        .file-item .file-date { color: #666; font-size: 11px; margin-left: 10px; min-width: 120px; text-align: right; }
+        .file-item.dir .file-name { color: #4ecca3; }
+        .file-loading { text-align: center; padding: 30px; color: #888; }
+        .file-empty { text-align: center; padding: 30px; color: #666; }
+
+        /* 闲置警告 */
+        #idle-warning {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(233, 69, 96, 0.95); color: white;
+            padding: 30px 50px; border-radius: 10px; font-size: 18px;
+            z-index: 300; text-align: center; display: none;
+        }
+        #local-activity-warning {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(243, 156, 18, 0.95); color: white;
+            padding: 30px 50px; border-radius: 10px; font-size: 18px;
+            z-index: 250; text-align: center; display: none;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+        }
+        #display-container {
+            position: fixed; top: 40px; left: 0; right: 0; bottom: 0;
+            display: flex; justify-content: center; align-items: center;
+            background: #0a0a0a;
+        }
+        #canvas { max-width: 100%; max-height: 100%; border: 1px solid #333; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+    <!-- 工具栏 -->
+    <div id="toolbar">
+        <div class="toolbar-left">
+            <span id="host-ip" title="点击登录管理"><span class="icon">💻</span> --</span>
+        </div>
+        <div class="toolbar-right">
+            <button id="btn-reconnect" class="hidden">重连</button>
+            
+            <button id="btn-fullscreen">全屏</button>
+            <span class="divider"></span>
+            <span id="fps-display">FPS: --</span>
+            <span id="latency-display">延迟: --ms</span>
+            <span id="idle-display"></span>
+            <span class="divider"></span>
+            <span id="status" class="disconnected">未连接</span>
+        </div>
+    </div>
+
+    <!-- 画布 -->
+    <div id="display-container">
+        <canvas id="canvas"></canvas>
+    </div>
+
+    <!-- 闲置警告 -->
+    <div id="idle-warning">
+        连接将在 <span id="idle-countdown">60</span> 秒后断开<br>
+        <small>移动鼠标或按任意键取消</small>
+    </div>
+    <div id="local-activity-warning">
+        <div style="font-size:48px;margin-bottom:15px;">⌨️</div>
+        对方正在使用，请稍后...
+    </div>
+
+    <!-- 登录弹窗 -->
+    <div class="modal-overlay" id="login-modal">
+        <div class="modal-box">
+            <h3>🔐 管理员登录</h3>
+            <label>用户名</label>
+            <input type="text" id="login-user" value="admin" placeholder="用户名">
+            <label>密码</label>
+            <input type="password" id="login-pass" placeholder="密码">
+            <div class="modal-buttons">
+                <button class="btn-secondary" id="btn-login-cancel">取消</button>
+                <button class="btn-primary" id="btn-login-submit">登录</button>
+            </div>
+            <div class="modal-error" id="login-error">用户名或密码错误</div>
+        </div>
+    </div>
+
+    <!-- 文件列表弹窗 -->
+    <div class="modal-overlay" id="files-modal">
+        <div class="modal-box wide">
+            <div class="file-list-header">
+                <h3>📁 文件下载</h3>
+                <span class="file-path" id="files-path">--</span>
+            </div>
+            <div class="file-list" id="file-list">
+                <div class="file-loading">加载中...</div>
+            </div>
+            <div class="modal-buttons" style="margin-top:12px;">
+                <button class="btn-secondary" id="btn-files-cancel">关闭</button>
+                <button class="btn-primary" id="btn-files-download" disabled>下载选中</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==================== 登录 & 文件管理 ====================
+        class AuthManager {
+            constructor() {
+                this.token = sessionStorage.getItem('rdp_auth_token') || null;
+                this.updateUI();
+            }
+
+            isLoggedIn() { return !!this.token; }
+
+            updateUI() {
+                const btn = document.getElementById('btn-download');
+                if (!btn) return;
+                btn.style.display = this.isLoggedIn() ? 'inline-block' : 'none';
+            }
+
+            async login(username, password) {
+                const apiBase = this.getApiBase();
+                const resp = await fetch(apiBase + '/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+                const data = await resp.json();
+                if (data.success) {
+                    this.token = data.token;
+                    sessionStorage.setItem('rdp_auth_token', this.token);
+                    this.updateUI();
+                    return { success: true };
+                }
+                return { success: false, message: data.message || '登录失败' };
+            }
+
+            logout() {
+                this.token = null;
+                sessionStorage.removeItem('rdp_auth_token');
+                this.updateUI();
+            }
+
+            getApiBase() {
+                const port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+                return window.location.protocol + '//' + window.location.hostname + ':' + port;
+            }
+
+            getAuthHeaders() {
+                return this.token ? { 'Authorization': 'Bearer ' + this.token } : {};
+            }
+
+            async fetchFiles() {
+                const apiBase = this.getApiBase();
+                const resp = await fetch(apiBase + '/api/files', {
+                    headers: this.getAuthHeaders()
+                });
+                if (resp.status === 401) {
+                    this.logout();
+                    return { success: false, message: '登录已过期，请重新登录' };
+                }
+                return await resp.json();
+            }
+
+            getDownloadUrl(fileName) {
+                return this.getApiBase() + '/api/download?file=' + encodeURIComponent(fileName) +
+                    '&token=' + encodeURIComponent(this.token);
+            }
+        }
+
+        // ==================== 文件列表弹窗 ====================
+        class FileListModal {
+            constructor(authManager) {
+                this.auth = authManager;
+                this.modal = document.getElementById('files-modal');
+                this.listEl = document.getElementById('file-list');
+                this.pathEl = document.getElementById('files-path');
+                this.downloadBtn = document.getElementById('btn-files-download');
+                this.selectedFile = null;
+                this.currentPath = '';
+
+                document.getElementById('btn-files-cancel').addEventListener('click', () => this.hide());
+                this.downloadBtn.addEventListener('click', () => this.doDownload());
+                this.modal.addEventListener('click', (e) => {
+                    if (e.target === this.modal) this.hide();
+                });
+            }
+
+            show() {
+                this.modal.classList.add('show');
+                this.selectedFile = null;
+                this.downloadBtn.disabled = true;
+                this.loadFiles();
+            }
+
+            hide() {
+                this.modal.classList.remove('show');
+            }
+
+            async loadFiles() {
+                this.listEl.innerHTML = '<div class="file-loading">加载中...</div>';
+                const result = await this.auth.fetchFiles();
+                if (!result.success) {
+                    this.listEl.innerHTML = '<div class="file-empty">加载失败: ' + (result.message || '未知错误') + '</div>';
+                    return;
+                }
+                this.currentPath = result.path || '';
+                this.pathEl.textContent = this.currentPath;
+
+                if (!result.items || result.items.length === 0) {
+                    this.listEl.innerHTML = '<div class="file-empty">目录为空</div>';
+                    return;
+                }
+
+                // 目录在前、文件在后排序
+                result.items.sort((a, b) => {
+                    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+                    return a.name.localeCompare(b.name, 'zh-CN');
+                });
+
+                let html = '';
+                result.items.forEach(item => {
+                    const icon = item.type === 'dir' ? '📁' : this.getFileIcon(item.name);
+                    const cls = item.type === 'dir' ? ' file-item dir' : ' file-item';
+                    const sizeStr = item.type === 'dir' ? '' : this.formatSize(item.size);
+                    html += `<div class="${cls}" data-name="${this.escapeHtml(item.name)}" data-type="${item.type}">
+                        <span class="file-icon">${icon}</span>
+                        <span class="file-name">${this.escapeHtml(item.name)}</span>
+                        <span class="file-size">${sizeStr}</span>
+                        <span class="file-date">${item.date || ''}</span>
+                    </div>`;
+                });
+                this.listEl.innerHTML = html;
+
+                // 绑定点击事件
+                const items = this.listEl.querySelectorAll('.file-item');
+                items.forEach(el => {
+                    el.addEventListener('click', () => {
+                        const type = el.dataset.type;
+                        if (type === 'dir') {
+                            // TODO: 可扩展目录导航
+                            return;
+                        }
+                        items.forEach(i => i.classList.remove('selected'));
+                        el.classList.add('selected');
+                        this.selectedFile = el.dataset.name;
+                        this.downloadBtn.disabled = false;
+                    });
+                });
+            }
+
+            doDownload() {
+                if (!this.selectedFile) return;
+                const url = this.auth.getDownloadUrl(this.selectedFile);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = this.selectedFile;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+            }
+
+            getFileIcon(name) {
+                const ext = name.split('.').pop().toLowerCase();
+                const iconMap = {
+                    pdf: '📕', doc: '📘', docx: '📘', xls: '📗', xlsx: '📗',
+                    ppt: '📙', pptx: '📙', txt: '📄', csv: '📊',
+                    zip: '📦', rar: '📦', '7z': '📦',
+                    jpg: '🖼️', jpeg: '🖼️', png: '🖼️', gif: '🖼️', bmp: '🖼️',
+                    mp4: '🎬', avi: '🎬', mkv: '🎬', mov: '🎬',
+                    mp3: '🎵', wav: '🎵', flac: '🎵',
+                    exe: '⚙️', dll: '🔧', msi: '💿',
+                    js: '📜', html: '🌐', css: '🎨', cs: '💻', py: '🐍',
+                    log: '📝', ini: '⚙️', cfg: '⚙️', xml: '📋', json: '📋'
+                };
+                return iconMap[ext] || '📄';
+            }
+
+            formatSize(bytes) {
+                if (bytes < 1024) return bytes + ' B';
+                if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+                if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+                return (bytes / 1073741824).toFixed(2) + ' GB';
+            }
+
+            escapeHtml(text) {
+                const div = document.createElement('div');
+                div.textContent = text;
+                return div.innerHTML;
+            }
+        }
+
+        // ==================== 远程桌面客户端 ====================
+        class RemoteDesktopClient {
+            constructor() {
+                this.canvas = document.getElementById('canvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.ws = null;
+                this.clientId = this.generateClientId();
+                this.imgIdx = 0;
+                this.latency = 0;
+                this.connected = false;
+
+                this.frameCount = 0;
+                this.lastFpsTime = Date.now();
+                this.currentFps = 0;
+                
+                this.latencySum = 0;
+                this.latencyCount = 0;
+                this.avgLatency = 0;
+
+                this.idleTimeout = 60;
+                this.idleWarningTime = 50;
+                this.idleSeconds = 0;
+                this.idleTimer = null;
+                this.idleCountdownTimer = null;
+
+                // 认证 & 文件管理
+                this.auth = new AuthManager();
+                this.fileModal = new FileListModal(this.auth);
+
+                this.setupEventListeners();
+                this.hostIp = this.getHostIp();
+                this.updateHostInfo();
+            }
+
+            getHostIp() {
+                const host = window.location.hostname;
+                if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+                    return 'localhost';
+                }
+                return host;
+            }
+
+            updateHostInfo() {
+                document.title = this.hostIp + ' - 远程桌面';
+                document.getElementById('host-ip').innerHTML = '<span class="icon">💻</span> ' + this.hostIp;
+            }
+
+            generateClientId() {
+                return 'client_' + Math.random().toString(36).substr(2, 9);
+            }
+
+            setupEventListeners() {
+                document.getElementById('btn-reconnect').addEventListener('click', () => this.connect());
+                document.getElementById('btn-fullscreen').addEventListener('click', () => this.toggleFullscreen());
+                
+
+                // IP 标签点击 → 登录弹窗
+                document.getElementById('host-ip').addEventListener('click', () => {
+                    if (this.auth.isLoggedIn()) {
+                        this.fileModal.show();
+                    } else {
+                        this.showLogin();
+                    }
+                });
+
+                // 登录弹窗事件
+                document.getElementById('btn-login-submit').addEventListener('click', () => this.doLogin());
+                document.getElementById('btn-login-cancel').addEventListener('click', () => this.hideLogin());
+                document.getElementById('login-pass').addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') this.doLogin();
+                });
+                document.getElementById('login-modal').addEventListener('click', (e) => {
+                    if (e.target === e.currentTarget) this.hideLogin();
+                });
+
+                // 键盘事件
+                this.canvas.addEventListener('keydown', (e) => this.onKeyDown(e));
+                this.canvas.addEventListener('keyup', (e) => this.onKeyUp(e));
+                document.addEventListener('keydown', (e) => {
+                    if (document.fullscreenElement || e.target === this.canvas) this.onKeyDown(e);
+                });
+                document.addEventListener('keyup', (e) => {
+                    if (document.fullscreenElement || e.target === this.canvas) this.onKeyUp(e);
+                });
+
+                // 鼠标事件
+                this.canvas.addEventListener('mousemove', (e) => this.onMouseMove(e));
+                this.canvas.addEventListener('mousedown', (e) => this.onMouseDown(e));
+                this.canvas.addEventListener('mouseup', (e) => this.onMouseUp(e));
+                this.canvas.addEventListener('wheel', (e) => this.onWheel(e));
+                this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+                this.canvas.tabIndex = 0;
+                this.canvas.addEventListener('click', () => this.canvas.focus());
+                
+                this.lastMouseMoveTime = 0;
+                this.mouseMoveThrottle = 16;
+                
+                this.canvas.addEventListener('mousemove', () => this.resetIdleTimer());
+                this.canvas.addEventListener('mousedown', () => this.resetIdleTimer());
+                this.canvas.addEventListener('mouseup', () => this.resetIdleTimer());
+                this.canvas.addEventListener('wheel', () => this.resetIdleTimer());
+                this.canvas.addEventListener('keydown', () => this.resetIdleTimer());
+                this.canvas.addEventListener('keyup', () => this.resetIdleTimer());
+            }
+
+            // ---- 登录 ----
+            showLogin() {
+                document.getElementById('login-modal').classList.add('show');
+                document.getElementById('login-error').style.display = 'none';
+                document.getElementById('login-pass').focus();
+            }
+
+            hideLogin() {
+                document.getElementById('login-modal').classList.remove('show');
+            }
+
+            async doLogin() {
+                const user = document.getElementById('login-user').value.trim();
+                const pass = document.getElementById('login-pass').value;
+                const errEl = document.getElementById('login-error');
+
+                if (!user || !pass) {
+                    errEl.textContent = '请输入用户名和密码';
+                    errEl.style.display = 'block';
+                    return;
+                }
+
+                const result = await this.auth.login(user, pass);
+                if (result.success) {
+                    this.hideLogin();
+                    // 登录成功后刷新主机信息
+                    this.updateHostInfo();
+                } else {
+                    errEl.textContent = result.message || '登录失败';
+                    errEl.style.display = 'block';
+                }
+            }
+
+            // ---- 闲置计时 ----
+            startIdleTimer() {
+                this.stopIdleTimer();
+                this.idleSeconds = 0;
+                this.idleTimer = setInterval(() => {
+                    this.idleSeconds++;
+                    if (this.idleSeconds >= this.idleWarningTime) {
+                        const remaining = this.idleTimeout - this.idleSeconds;
+                        document.getElementById('idle-display').textContent = `闲置: ${remaining}s`;
+                        if (remaining > 0) {
+                            document.getElementById('idle-warning').style.display = 'block';
+                            document.getElementById('idle-countdown').textContent = remaining;
+                        }
+                    } else {
+                        document.getElementById('idle-display').textContent = '';
+                    }
+                    if (this.idleSeconds >= this.idleTimeout) {
+                        this.disconnect();
+                        this.stopIdleTimer();
+                        document.getElementById('idle-warning').innerHTML = `
+                            <div style="font-size:24px;margin-bottom:10px;">闲置超时，服务器已断开</div>
+                            <div style="font-size:16px;margin-bottom:20px;opacity:0.9;">点击下方按钮重连</div>
+                            <button id="reconnect-btn-after-timeout" style="padding:10px 30px;font-size:16px;background:#3498db;color:white;border:none;border-radius:5px;cursor:pointer;">重新连接</button>`;
+                        document.getElementById('idle-warning').style.display = 'block';
+                        document.getElementById('reconnect-btn-after-timeout').addEventListener('click', () => {
+                            document.getElementById('idle-warning').style.display = 'none';
+                            this.connect();
+                        });
+                    }
+                }, 1000);
+            }
+            
+            stopIdleTimer() {
+                if (this.idleTimer) { clearInterval(this.idleTimer); this.idleTimer = null; }
+                this.idleSeconds = 0;
+                document.getElementById('idle-display').textContent = '';
+            }
+            
+            resetIdleTimer() {
+                if (!this.connected) return;
+                this.idleSeconds = 0;
+                document.getElementById('idle-display').textContent = '';
+                document.getElementById('idle-warning').style.display = 'none';
+            }
+
+            getWebSocketUrl() {
+                const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                const host = window.location.hostname;
+                const httpPort = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
+                const wsPort = httpPort === '8081' ? '8080' : (httpPort === '80' ? '8080' : (parseInt(httpPort) - 1).toString());
+                return `${protocol}//${host}:${wsPort}/rdp`;
+            }
+
+            connect() {
+                const url = this.getWebSocketUrl() + '?clientId=' + this.clientId;
+                this.hostIp = this.getHostIp();
+                this.updateHostInfo();
+                try {
+                    this.ws = new WebSocket(url);
+                    this.ws.binaryType = 'arraybuffer';
+                    this.updateStatus('connecting', '连接中...');
+                    this.ws.onopen = () => {
+                        this.connected = true;
+                        this.updateStatus('connected', '已连接');
+                        document.getElementById('btn-reconnect').classList.remove('hidden');
+                        this.startIdleTimer();
+                    };
+                    this.ws.onmessage = (e) => this.onMessage(e);
+                    this.ws.onclose = () => {
+                        this.connected = false;
+                        this.updateStatus('disconnected', '未连接');
+                        document.getElementById('btn-reconnect').classList.add('hidden');
+                        this.stopIdleTimer();
+                        this.auth.logout();
+                    };
+                    this.ws.onerror = (e) => {
+                        console.error('WebSocket error:', e);
+                        this.updateStatus('disconnected', '连接错误');
+                        document.getElementById('btn-reconnect').classList.add('hidden');
+                        this.stopIdleTimer();
+                        this.auth.logout();
+                    };
+                } catch (e) {
+                    console.error('Connection error:', e);
+                    this.updateStatus('disconnected', '连接失败');
+                }
+            }
+
+            disconnect() {
+                this.stopIdleTimer();
+                if (this.ws) { this.ws.close(); this.ws = null; }
+                this.connected = false;
+                this.updateStatus('disconnected', '未连接');
+            }
+
+            updateStatus(cls, text) {
+                const status = document.getElementById('status');
+                status.className = cls;
+                status.textContent = text;
+            }
+
+            onMessage(e) {
+                if (e.data instanceof ArrayBuffer) {
+                    const dataView = new DataView(e.data);
+                    const tag = dataView.getUint32(0, true);
+                    if (tag !== 0) {
+                        const text = new TextDecoder().decode(new Uint8Array(e.data));
+                        this.processTextMessage(text);
+                        return;
+                    }
+                    this.processBinaryImage(e.data);
+                } else {
+                    this.processTextMessage(e.data);
+                }
+            }
+
+            processBinaryImage(data) {
+                const dataView = new DataView(data);
+                const tag = dataView.getUint32(0, true);
+                if (tag !== 0) {
+                    const bytes = new Uint8Array(data, 0, data.byteLength);
+                    this.processTextMessage(new TextDecoder().decode(bytes));
+                    return;
+                }
+                const idx = dataView.getUint32(4, true);
+                const posX = dataView.getUint32(8, true);
+                const posY = dataView.getUint32(12, true);
+                const width = dataView.getUint32(16, true);
+                const height = dataView.getUint32(20, true);
+                const format = dataView.getUint32(24, true);
+                const timestamp = dataView.getBigInt64(36, true);
+                const imgData = new Uint8Array(data, 44, data.byteLength - 44);
+
+                const latency = Date.now() - Number(timestamp);
+                this.latencySum += latency;
+                this.latencyCount++;
+                this.displayImage(posX, posY, width, height, imgData, format);
+                this.imgIdx = idx;
+            }
+
+            processTextMessage(text) {
+                try {
+                    const msg = JSON.parse(text);
+                    if (msg.Type === 0) this.updateStatus('connected', '已连接');
+                    else if (msg.Type === 1) this.updateStatus('disconnected', '已断开');
+                    else if (msg.Type === 7) {
+                        const isActive = msg.Text === 'True' || msg.Text === 'true';
+                        const warnEl = document.getElementById('local-activity-warning');
+                        if (warnEl) warnEl.style.display = isActive ? 'block' : 'none';
+                    }
+                } catch (e) {
+                    const parts = text.split(',');
+                    if (parts.length >= 9) {
+                        this.displayImageBase64(parseInt(parts[1]), parseInt(parts[2]),
+                            parseInt(parts[3]), parseInt(parts[4]), parts[8], parts[5]);
+                        this.imgIdx = parseInt(parts[0]);
+                    }
+                }
+            }
+
+            displayImage(posX, posY, width, height, data, format) {
+                this.updateFps();
+                const formatStr = format === 1 ? 'png' : 'jpeg';
+                const blob = new Blob([data], { type: 'image/' + formatStr });
+                const url = URL.createObjectURL(blob);
+                const img = new Image();
+                img.onload = () => {
+                    if (posX === 0 && posY === 0) {
+                        this.canvas.width = width;
+                        this.canvas.height = height;
+                    }
+                    this.ctx.drawImage(img, posX, posY, width, height);
+                    URL.revokeObjectURL(url);
+                };
+                img.src = url;
+            }
+
+            displayImageBase64(posX, posY, width, height, data, format) {
+                this.updateFps();
+                const img = new Image();
+                img.onload = () => {
+                    if (posX === 0 && posY === 0) {
+                        this.canvas.width = width;
+                        this.canvas.height = height;
+                    }
+                    this.ctx.drawImage(img, posX, posY, width, height);
+                };
+                img.src = 'data:image/' + format + ';base64,' + data;
+            }
+
+            updateFps() {
+                this.frameCount++;
+                const elapsed = Date.now() - this.lastFpsTime;
+                if (elapsed >= 1000) {
+                    this.currentFps = (this.frameCount * 1000 / elapsed).toFixed(1);
+                    this.frameCount = 0;
+                    this.lastFpsTime = Date.now();
+                    if (this.latencyCount > 0) this.avgLatency = (this.latencySum / this.latencyCount).toFixed(1);
+                    this.latencySum = 0; this.latencyCount = 0;
+                    document.getElementById('fps-display').textContent = `FPS: ${this.currentFps}`;
+                    document.getElementById('latency-display').textContent = '延迟: ' + this.avgLatency + 'ms';
+                }
+            }
+
+            send(data) {
+                if (!this.ws || !this.connected) return;
+                const timestamp = Date.now();
+                const message = this.clientId + '&' + (data ? encodeURIComponent(data) : '') + '&' + this.imgIdx + '&' + this.latency + '&' + timestamp;
+                this.ws.send(message);
+            }
+
+            onKeyDown(e) {
+                if (!this.connected) return;
+                const keyCode = e.which || e.keyCode;
+                const isExtended = [112,113,114,115,116,117,118,119,120,121,122,123,35,36,33,34,37,38,39,40].includes(keyCode);
+                this.send('key|' + keyCode + '|' + this.getScanCode(keyCode) + '|' + isExtended + '|' + true);
+                e.preventDefault();
+            }
+
+            onKeyUp(e) {
+                if (!this.connected) return;
+                const keyCode = e.which || e.keyCode;
+                const isExtended = [112,113,114,115,116,117,118,119,120,121,122,123,35,36,33,34,37,38,39,40].includes(keyCode);
+                this.send('key|' + keyCode + '|' + this.getScanCode(keyCode) + '|' + isExtended + '|' + false);
+                e.preventDefault();
+            }
+
+            getScanCode(keyCode) {
+                const map = {
+                    8:14,9:15,13:28,16:42,17:29,18:56,27:1,32:57,
+                    35:71,36:72,33:73,34:74,37:75,38:72,39:77,40:80,
+                    45:83,46:84,48:11,49:2,50:3,51:4,52:5,53:6,54:7,55:8,56:9,57:10,
+                    65:30,66:48,67:46,68:32,69:18,70:33,71:34,72:35,73:23,74:36,75:37,76:38,
+                    77:50,78:49,79:24,80:25,81:16,82:19,83:31,84:20,85:22,86:47,87:17,88:45,89:21,90:44,
+                    91:91,92:92,93:93,112:59,113:60,114:61,115:62,116:63,117:64,118:65,119:66,120:67,121:68,122:69,123:70,
+                    186:39,187:13,188:51,189:12,190:52,191:53,192:41,219:26,220:43,221:27,222:40
+                };
+                return map[keyCode] || 0;
+            }
+
+            getMousePos(e) {
+                const rect = this.canvas.getBoundingClientRect();
+                return {
+                    x: Math.round((e.clientX - rect.left) * (this.canvas.width / rect.width)),
+                    y: Math.round((e.clientY - rect.top) * (this.canvas.height / rect.height))
+                };
+            }
+
+            onMouseMove(e) {
+                if (!this.connected) return;
+                const now = Date.now();
+                if (now - this.lastMouseMoveTime < this.mouseMoveThrottle) return;
+                this.lastMouseMoveTime = now;
+                const pos = this.getMousePos(e);
+                this.send('mouse|' + pos.x + '|' + pos.y + '|move');
+            }
+
+            onMouseDown(e) {
+                if (!this.connected) return;
+                const pos = this.getMousePos(e);
+                const act = e.button === 0 ? 'leftdown' : (e.button === 2 ? 'rightdown' : 'middledown');
+                this.send('mouse|' + pos.x + '|' + pos.y + '|' + act);
+                e.preventDefault();
+            }
+
+            onMouseUp(e) {
+                if (!this.connected) return;
+                const pos = this.getMousePos(e);
+                const act = e.button === 0 ? 'leftup' : (e.button === 2 ? 'rightup' : 'middleup');
+                this.send('mouse|' + pos.x + '|' + pos.y + '|' + act);
+                e.preventDefault();
+            }
+
+            onWheel(e) {
+                if (!this.connected) return;
+                const pos = this.getMousePos(e);
+                this.send('mouse|' + pos.x + '|' + pos.y + '|' + (e.deltaY < 0 ? 'wheelup' : 'wheeldown'));
+                e.preventDefault();
+            }
+
+            toggleFullscreen() {
+                if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+                else document.exitFullscreen();
+            }
+        }
+
+        const client = new RemoteDesktopClient();
+        document.addEventListener('DOMContentLoaded', () => client.connect());
+        window.addEventListener('load', () => { if (!client.connected) client.connect(); });
+    </script>
+</body>
+</html>

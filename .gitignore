@@ -1,0 +1,42 @@
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.csproj.user
+
+# Build outputs
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+*.config
+
+# NuGet packages
+packages/
+*.nupkg
+project.lock.json
+project.assets.json
+nuget.config
+
+# ReSharper
+_ReSharper*/
+*.resharper
+*.dotSettings
+
+# Code coverage
+*.coverage
+*.coveragexml
+
+# Logs
+*.log
+
+# Settings
+settings.ini
+
+# Misc
+*.cache
+*.tmp
+*.bak

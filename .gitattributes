@@ -1,0 +1,26 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# C# files
+*.cs text=auto
+
+# XAML files
+*.xaml text=auto
+
+# HTML/CSS/JS
+*.html text=auto
+*.css text=auto
+*.js text=auto
+
+# Images
+*.png binary
+*.jpg binary
+*.jpeg binary
+
+# Documentation
+*.md text=auto
+
+# Config files
+*.json text=auto
+*.xml text=auto
+*.config text=auto
